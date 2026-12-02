@@ -1,33 +1,14 @@
-import { initializeApp } from "https://jsdelivr.net";
-import {
-  getFirestore,
-  collection,
-  addDoc,
-  query,
-  orderBy,
-  limit,
-  onSnapshot,
-  serverTimestamp
-} from "https://jsdelivr.net";
-
-const firebaseConfig = {
-  apiKey: "AIzaSyCf-_U1sZaB5kOzZpvG1gNaFnl7ybACdEY",
-  authDomain: "://firebaseapp.com",
-  projectId: "my-project-ebec0",
-  storageBucket: "my-project-ebec0.firebasestorage.app",
-  messagingSenderId: "823629972865",
-  appId: "1:823629972865:web:37c973852937b85c3b1480"
-};
-
-const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
-const leadsRef = collection(db, "optiflow_leads");
+const PROJECT_ID = "my-project-ebec0";
+const API_KEY = "AIzaSyCf-_U1sZaB5kOzZpvG1gNaFnl7ybACdEY";
+const COLLECTION = "optiflow_leads";
+const BASE_URL = `https://googleapis.com{PROJECT_ID}/databases/(default)/documents/${COLLECTION}`;
 
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("lead-form");
   const statusEl = document.getElementById("form-status");
   const leadsListEl = document.getElementById("live-leads-list");
 
+  // Отправка заявки напрямую в Firestore через REST API
   if (form) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -48,24 +29,37 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       try {
-        const docRef = await addDoc(leadsRef, {
-          name,
-          contact,
-          industry,
-          tariff,
-          sourcePage,
-          createdAt: serverTimestamp()
+        const res = await fetch(`${BASE_URL}?key=${API_KEY}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fields: {
+              name: { stringValue: name },
+              contact: { stringValue: contact },
+              industry: { stringValue: industry },
+              tariff: { stringValue: tariff },
+              sourcePage: { stringValue: sourcePage },
+              createdAt: { timestampValue: new Date().toISOString() }
+            }
+          })
         });
 
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error?.message || `HTTP ${res.status}`);
+        }
+
+        const docId = data.name ? data.name.split("/").pop().slice(0, 8) : "OK";
         form.reset();
         if (statusEl) {
-          statusEl.textContent = `Заявка сохранена в Firebase (ID: ${docRef.id.slice(0, 8)}...). Мы свяжемся с вами!`;
+          statusEl.textContent = `Заявка сохранена в Firebase (ID: ${docId}...). Мы свяжемся с вами!`;
           statusEl.classList.add("success");
         }
+        loadLeads(leadsListEl);
       } catch (err) {
         console.error("Ошибка записи в Firestore:", err);
         if (statusEl) {
-          statusEl.textContent = "Ошибка сохранения. Проверьте правила доступа (Rules) в консоли Firebase.";
+          statusEl.textContent = `Ошибка: ${err.message}. Проверьте Rules в консоли Firebase.`;
           statusEl.classList.add("error");
         }
       } finally {
@@ -75,49 +69,71 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // Загрузка последних заявок из базы и автообновление каждые 10 секунд
   if (leadsListEl) {
-    const q = query(leadsRef, orderBy("createdAt", "desc"), limit(5));
-    onSnapshot(
-      q,
-      (snapshot) => {
-        if (snapshot.empty) {
-          leadsListEl.innerHTML = '<li class="lead-empty">Пока нет заявок в базе. Оставьте первую через форму выше!</li>';
-          return;
-        }
-        leadsListEl.innerHTML = "";
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          const li = document.createElement("li");
-          li.className = "lead-item";
-
-          const dateStr = data.createdAt?.toDate
-            ? data.createdAt.toDate().toLocaleString("ru-RU", {
-                day: "2-digit",
-                month: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit"
-              })
-            : "только что";
-
-          li.innerHTML = `
-            <div>
-              <strong>${escapeHtml(data.name)}</strong>
-              <span class="badge-mini">${escapeHtml(data.industry)}</span>
-              <span class="badge-mini tariff">${escapeHtml(data.tariff)}</span>
-            </div>
-            <div class="lead-meta">Страница: ${escapeHtml(data.sourcePage)} • ${dateStr}</div>
-          `;
-          leadsListEl.appendChild(li);
-        });
-      },
-      (error) => {
-        console.error("Ошибка чтения Firestore:", error);
-        leadsListEl.innerHTML =
-          '<li class="lead-empty">Не удалось загрузить журнал (проверьте Firestore Rules: allow read, write: if true;).</li>';
-      }
-    );
+    loadLeads(leadsListEl);
+    setInterval(() => loadLeads(leadsListEl), 10000);
   }
 });
+
+async function loadLeads(leadsListEl) {
+  if (!leadsListEl) return;
+  try {
+    const res = await fetch(`${BASE_URL}?key=${API_KEY}&pageSize=20`);
+    const data = await res.json();
+
+    if (!res.ok) {
+      throw new Error(data.error?.message || `HTTP ${res.status}`);
+    }
+
+    const docs = data.documents || [];
+    if (docs.length === 0) {
+      leadsListEl.innerHTML = '<li class="lead-empty">Пока нет заявок в базе. Оставьте первую через форму выше!</li>';
+      return;
+    }
+
+    // Сортируем по дате создания (свежие сверху) и берём 5 последних
+    docs.sort((a, b) => {
+      const tA = a.fields?.createdAt?.timestampValue || "";
+      const tB = b.fields?.createdAt?.timestampValue || "";
+      return tB.localeCompare(tA);
+    });
+
+    leadsListEl.innerHTML = "";
+    docs.slice(0, 5).forEach((doc) => {
+      const f = doc.fields || {};
+      const name = f.name?.stringValue || "Без имени";
+      const industry = f.industry?.stringValue || "—";
+      const tariff = f.tariff?.stringValue || "—";
+      const sourcePage = f.sourcePage?.stringValue || "—";
+      const rawDate = f.createdAt?.timestampValue;
+
+      const dateStr = rawDate
+        ? new Date(rawDate).toLocaleString("ru-RU", {
+            day: "2-digit",
+            month: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit"
+          })
+        : "только что";
+
+      const li = document.createElement("li");
+      li.className = "lead-item";
+      li.innerHTML = `
+        <div>
+          <strong>${escapeHtml(name)}</strong>
+          <span class="badge-mini">${escapeHtml(industry)}</span>
+          <span class="badge-mini tariff">${escapeHtml(tariff)}</span>
+        </div>
+        <div class="lead-meta">Страница: ${escapeHtml(sourcePage)} • ${dateStr}</div>
+      `;
+      leadsListEl.appendChild(li);
+    });
+  } catch (err) {
+    console.error("Ошибка чтения Firestore:", err);
+    leadsListEl.innerHTML = `<li class="lead-empty">Ошибка подключения к базе: ${escapeHtml(err.message)}</li>`;
+  }
+}
 
 function escapeHtml(str) {
   return String(str)
