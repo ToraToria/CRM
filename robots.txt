@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://username.github.io/optiflow-crm/sitemap.xml
+Sitemap: https://toratoria.github.io/CRM/sitemap.xml
