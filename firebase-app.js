@@ -1,4 +1,4 @@
-import { initializeApp } from "https://gstatic.com";
+import { initializeApp } from "https://esm.sh";
 import {
   getFirestore,
   collection,
@@ -8,7 +8,7 @@ import {
   limit,
   onSnapshot,
   serverTimestamp
-} from "https://gstatic.com";
+} from "https://esm.sh";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCf-_U1sZaB5kOzZpvG1gNaFnl7ybACdEY",
@@ -28,7 +28,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const statusEl = document.getElementById("form-status");
   const leadsListEl = document.getElementById("live-leads-list");
 
-  // Отправка заявки в Cloud Firestore
   if (form) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -76,7 +75,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Чтение последних 5 заявок в реальном времени
   if (leadsListEl) {
     const q = query(leadsRef, orderBy("createdAt", "desc"), limit(5));
     onSnapshot(
