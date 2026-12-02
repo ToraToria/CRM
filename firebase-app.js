@@ -1,14 +1,12 @@
-const PROJECT_ID = "my-project-ebec0";
-const API_KEY = "AIzaSyCf-_U1sZaB5kOzZpvG1gNaFnl7ybACdEY";
-const COLLECTION = "optiflow_leads";
-const BASE_URL = `https://googleapis.com{PROJECT_ID}/databases/(default)/documents/${COLLECTION}`;
+const SUPABASE_URL = "https://gzcoewcinendfwikyegx.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_l5MsxHWMLu2Femxpr2UUYA_1eDTQO2p";
+const TABLE_URL = `${SUPABASE_URL}/rest/v1/optiflow_leads`;
 
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("lead-form");
   const statusEl = document.getElementById("form-status");
   const leadsListEl = document.getElementById("live-leads-list");
 
-  // Отправка заявки напрямую в Firestore через REST API
   if (form) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -17,49 +15,42 @@ document.addEventListener("DOMContentLoaded", () => {
       const contact = form.querySelector('[name="contact"]').value.trim();
       const industry = form.querySelector('[name="industry"]')?.value || "Не указана";
       const tariff = form.querySelector('[name="tariff"]')?.value || "Триал 14 дней";
-      const sourcePage = document.body.dataset.page || window.location.pathname;
+      const source_page = document.body.dataset.page || window.location.pathname;
 
       if (!name || !contact) return;
 
       submitBtn.disabled = true;
-      submitBtn.textContent = "Отправка в базу...";
+      submitBtn.textContent = "Отправка в Supabase...";
       if (statusEl) {
         statusEl.textContent = "";
         statusEl.className = "form-status";
       }
 
       try {
-        const res = await fetch(`${BASE_URL}?key=${API_KEY}`, {
+        const res = await fetch(TABLE_URL, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            fields: {
-              name: { stringValue: name },
-              contact: { stringValue: contact },
-              industry: { stringValue: industry },
-              tariff: { stringValue: tariff },
-              sourcePage: { stringValue: sourcePage },
-              createdAt: { timestampValue: new Date().toISOString() }
-            }
-          })
+          headers: {
+            "Content-Type": "application/json",
+            "apikey": SUPABASE_PUBLISHABLE_KEY,
+            "Prefer": "return=representation"
+          },
+          body: JSON.stringify({ name, contact, industry, tariff, source_page })
         });
 
         const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error?.message || `HTTP ${res.status}`);
-        }
+        if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
 
-        const docId = data.name ? data.name.split("/").pop().slice(0, 8) : "OK";
+        const rowId = Array.isArray(data) && data[0]?.id ? `#${data[0].id}` : "OK";
         form.reset();
         if (statusEl) {
-          statusEl.textContent = `Заявка сохранена в Firebase (ID: ${docId}...). Мы свяжемся с вами!`;
+          statusEl.textContent = `Заявка сохранена в базу данных Supabase (${rowId})!`;
           statusEl.classList.add("success");
         }
         loadLeads(leadsListEl);
       } catch (err) {
-        console.error("Ошибка записи в Firestore:", err);
+        console.error("Ошибка Supabase:", err);
         if (statusEl) {
-          statusEl.textContent = `Ошибка: ${err.message}. Проверьте Rules в консоли Firebase.`;
+          statusEl.textContent = `Ошибка записи: ${err.message}`;
           statusEl.classList.add("error");
         }
       } finally {
@@ -69,7 +60,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Загрузка последних заявок из базы и автообновление каждые 10 секунд
   if (leadsListEl) {
     loadLeads(leadsListEl);
     setInterval(() => loadLeads(leadsListEl), 10000);
@@ -79,37 +69,23 @@ document.addEventListener("DOMContentLoaded", () => {
 async function loadLeads(leadsListEl) {
   if (!leadsListEl) return;
   try {
-    const res = await fetch(`${BASE_URL}?key=${API_KEY}&pageSize=20`);
+    const res = await fetch(`${TABLE_URL}?select=*&order=created_at.desc&limit=5`, {
+      headers: {
+        "apikey": SUPABASE_PUBLISHABLE_KEY
+      }
+    });
     const data = await res.json();
+    if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
 
-    if (!res.ok) {
-      throw new Error(data.error?.message || `HTTP ${res.status}`);
-    }
-
-    const docs = data.documents || [];
-    if (docs.length === 0) {
-      leadsListEl.innerHTML = '<li class="lead-empty">Пока нет заявок в базе. Оставьте первую через форму выше!</li>';
+    if (!Array.isArray(data) || data.length === 0) {
+      leadsListEl.innerHTML = '<li class="lead-empty">Пока нет заявок в Supabase. Оставьте первую через форму выше!</li>';
       return;
     }
 
-    // Сортируем по дате создания (свежие сверху) и берём 5 последних
-    docs.sort((a, b) => {
-      const tA = a.fields?.createdAt?.timestampValue || "";
-      const tB = b.fields?.createdAt?.timestampValue || "";
-      return tB.localeCompare(tA);
-    });
-
     leadsListEl.innerHTML = "";
-    docs.slice(0, 5).forEach((doc) => {
-      const f = doc.fields || {};
-      const name = f.name?.stringValue || "Без имени";
-      const industry = f.industry?.stringValue || "—";
-      const tariff = f.tariff?.stringValue || "—";
-      const sourcePage = f.sourcePage?.stringValue || "—";
-      const rawDate = f.createdAt?.timestampValue;
-
-      const dateStr = rawDate
-        ? new Date(rawDate).toLocaleString("ru-RU", {
+    data.forEach((item) => {
+      const dateStr = item.created_at
+        ? new Date(item.created_at).toLocaleString("ru-RU", {
             day: "2-digit",
             month: "2-digit",
             hour: "2-digit",
@@ -121,17 +97,17 @@ async function loadLeads(leadsListEl) {
       li.className = "lead-item";
       li.innerHTML = `
         <div>
-          <strong>${escapeHtml(name)}</strong>
-          <span class="badge-mini">${escapeHtml(industry)}</span>
-          <span class="badge-mini tariff">${escapeHtml(tariff)}</span>
+          <strong>${escapeHtml(item.name)}</strong>
+          <span class="badge-mini">${escapeHtml(item.industry || "—")}</span>
+          <span class="badge-mini tariff">${escapeHtml(item.tariff || "—")}</span>
         </div>
-        <div class="lead-meta">Страница: ${escapeHtml(sourcePage)} • ${dateStr}</div>
+        <div class="lead-meta">Страница: ${escapeHtml(item.source_page || "—")} • ${dateStr}</div>
       `;
       leadsListEl.appendChild(li);
     });
   } catch (err) {
-    console.error("Ошибка чтения Firestore:", err);
-    leadsListEl.innerHTML = `<li class="lead-empty">Ошибка подключения к базе: ${escapeHtml(err.message)}</li>`;
+    console.error("Ошибка чтения Supabase:", err);
+    leadsListEl.innerHTML = `<li class="lead-empty">Ошибка загрузки из Supabase: ${escapeHtml(err.message)}</li>`;
   }
 }
 
