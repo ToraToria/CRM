@@ -1,4 +1,4 @@
-import { initializeApp } from "https://esm.sh";
+import { initializeApp } from "https://jsdelivr.net";
 import {
   getFirestore,
   collection,
@@ -8,7 +8,7 @@ import {
   limit,
   onSnapshot,
   serverTimestamp
-} from "https://esm.sh";
+} from "https://jsdelivr.net";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCf-_U1sZaB5kOzZpvG1gNaFnl7ybACdEY",
