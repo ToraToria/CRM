@@ -117,17 +117,8 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-
-// === ЛОГИКА ЛИЧНОГО КАБИНЕТА (Часть 1) ===
-const CAB_HEADERS = {
-  "Content-Type": "application/json",
-  "apikey": SUPABASE_PUBLISHABLE_KEY
-};
-const USERS_URL = `${SUPABASE_URL}/rest/v1/optiflow_users`;
-let currentUser = JSON.parse(localStorage.getItem("optiflow_user") || "null");
-let cabAllLeads = [];
-let cabFilteredLeads = [];
-
+}
+// === 3А. ОБРАБОТЧИКИ ФОРМ ВХОДА, РЕГИСТРАЦИИ И ЗАЯВОК В КАБИНЕТЕ ===
 document.addEventListener("DOMContentLoaded", () => {
   const loginForm = document.getElementById("login-form");
   if (!loginForm) return;
@@ -140,7 +131,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const pass = document.getElementById("login-pass").value;
     showCabStatus("Проверка данных...", "success");
     try {
-      const res = await fetch(`${USERS_URL}?email=eq.${encodeURIComponent(email)}&select=*`, { headers: CAB_HEADERS });
+      const res = await fetch(`${USERS_URL}?email=eq.${encodeURIComponent(email)}&select=*`, { headers: API_HEADERS });
       const users = await res.json();
       if (!res.ok) throw new Error(users.message || `HTTP ${res.status}`);
       if (!Array.isArray(users) || users.length === 0 || users[0].password !== pass) {
@@ -151,7 +142,7 @@ document.addEventListener("DOMContentLoaded", () => {
       localStorage.setItem("optiflow_user", JSON.stringify(currentUser));
       renderCabinet();
     } catch (err) {
-      showCabStatus("Ошибка: " + err.message, "error");
+      showCabStatus("Ошибка входа: " + err.message, "error");
     }
   });
 
@@ -164,7 +155,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const res = await fetch(USERS_URL, {
         method: "POST",
-        headers: { ...CAB_HEADERS, "Prefer": "return=representation" },
+        headers: { ...API_HEADERS, "Prefer": "return=representation" },
         body: JSON.stringify({ name, email, password, role: "client" })
       });
       const data = await res.json();
@@ -185,7 +176,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const res = await fetch(TABLE_URL, {
         method: "POST",
-        headers: CAB_HEADERS,
+        headers: API_HEADERS,
         body: JSON.stringify({
           name: currentUser.name,
           contact: `${contact} (${currentUser.email})`,
@@ -203,35 +194,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 });
-
-window.switchTab = function(tab) {
-  document.getElementById("login-form").style.display = tab === "login" ? "flex" : "none";
-  document.getElementById("reg-form").style.display = tab === "reg" ? "flex" : "none";
-  document.getElementById("tab-login").classList.toggle("active", tab === "login");
-  document.getElementById("tab-reg").classList.toggle("active", tab === "reg");
-  document.getElementById("auth-status").className = "form-status";
-};
-
-window.fillDemo = function(email) {
-  window.switchTab("login");
-  document.getElementById("login-email").value = email;
-  document.getElementById("login-pass").value = "123456";
-};
-
-function showCabStatus(msg, type) {
-  const el = document.getElementById("auth-status");
-  if (!el) return;
-  el.textContent = msg;
-  el.className = "form-status " + type;
-}
-
-window.logout = function() {
-  localStorage.removeItem("optiflow_user");
-  currentUser = null;
-  document.getElementById("cabinet-section").style.display = "none";
-  document.getElementById("auth-section").style.display = "block";
-};
-// === ЛОГИКА ЛИЧНОГО КАБИНЕТА (Часть 2) ===
+// === 3Б. ОТРИСОВКА КАБИНЕТА, ЗАГРУЗКА ЗАЯВОК И KPI ===
 function renderCabinet() {
   document.getElementById("auth-section").style.display = "none";
   document.getElementById("cabinet-section").style.display = "block";
@@ -263,7 +226,7 @@ function renderCabinet() {
 
 async function loadCabinetLeads() {
   try {
-    const res = await fetch(`${TABLE_URL}?select=*&order=created_at.desc`, { headers: CAB_HEADERS });
+    const res = await fetch(`${TABLE_URL}?select=*&order=created_at.desc`, { headers: API_HEADERS });
     const data = await res.json();
     cabAllLeads = Array.isArray(data) ? data : [];
     if (currentUser.role === "client") {
@@ -299,7 +262,7 @@ function updateCabStats(leads) {
   document.getElementById("st-paid").textContent = `${countPaid} (${conv}%)`;
   document.getElementById("st-mrr").textContent = mrr.toLocaleString("ru-RU") + " ₽";
 }
-
+// === 3В. ФИЛЬТРЫ ПОИСКА, ЭКСПОРТ В EXCEL И УПРАВЛЕНИЕ РОЛЯМИ ===
 window.applyLeadsFilter = function() {
   const q = (document.getElementById("filter-search")?.value || "").toLowerCase();
   const st = document.getElementById("filter-status")?.value || "";
@@ -328,13 +291,13 @@ window.applyLeadsFilter = function() {
 };
 
 window.changeStatus = async function(id, status) {
-  await fetch(`${TABLE_URL}?id=eq.${id}`, { method: "PATCH", headers: CAB_HEADERS, body: JSON.stringify({ status }) });
+  await fetch(`${TABLE_URL}?id=eq.${id}`, { method: "PATCH", headers: API_HEADERS, body: JSON.stringify({ status }) });
   loadCabinetLeads();
 };
 
 window.deleteLead = async function(id) {
   if (!confirm("Удалить заявку #" + id + "?")) return;
-  await fetch(`${TABLE_URL}?id=eq.${id}`, { method: "DELETE", headers: CAB_HEADERS });
+  await fetch(`${TABLE_URL}?id=eq.${id}`, { method: "DELETE", headers: API_HEADERS });
   loadCabinetLeads();
 };
 
@@ -350,13 +313,11 @@ window.exportLeadsToExcel = function() {
 };
 
 async function loadCabUsers() {
-  const res = await fetch(`${USERS_URL}?select=*&order=id.asc`, { headers: CAB_HEADERS });
+  const res = await fetch(`${USERS_URL}?select=*&order=id.asc`, { headers: API_HEADERS });
   const users = await res.json();
   document.getElementById("users-tbody").innerHTML = (Array.isArray(users) ? users : []).map(u => `<tr><td>#${u.id}</td><td><strong>${escapeHtml(u.name)}</strong></td><td>${escapeHtml(u.email)}</td><td><select class="status-sel" onchange="changeUserRole(${u.id}, this.value)"><option value="client" ${u.role==="client"?"selected":""}>Клиент</option><option value="manager" ${u.role==="manager"?"selected":""}>Менеджер</option><option value="admin" ${u.role==="admin"?"selected":""}>Администратор</option></select></td><td>${u.created_at ? new Date(u.created_at).toLocaleDateString("ru-RU") : "—"}</td></tr>`).join("");
 }
 
 window.changeUserRole = async function(id, role) {
-  await fetch(`${USERS_URL}?id=eq.${id}`, { method: "PATCH", headers: CAB_HEADERS, body: JSON.stringify({ role }) });
+  await fetch(`${USERS_URL}?id=eq.${id}`, { method: "PATCH", headers: API_HEADERS, body: JSON.stringify({ role }) });
 };
-
-}
