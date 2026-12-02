@@ -206,9 +206,13 @@
         const pass = document.getElementById("login-pass").value;
         showStatus("Проверка данных...", "success");
         try {
-          const res = await fetch(`${SUPABASE_URL}/rest/v1/optiflow_users?email=eq.${encodeURIComponent(email)}&password=eq.${encodeURIComponent(pass)}&select=*`, { headers: HEADERS });
+          const url = `${SUPABASE_URL}/rest/v1/optiflow_users?email=eq.${encodeURIComponent(email)}&select=*`;
+          const res = await fetch(url, { headers: HEADERS });
           const users = await res.json();
-          if (!Array.isArray(users) || users.length === 0) {
+          if (!res.ok) {
+            throw new Error(users.message || `HTTP ${res.status}`);
+          }
+          if (!Array.isArray(users) || users.length === 0 || users[0].password !== pass) {
             showStatus("Неверный email или пароль.", "error");
             return;
           }
@@ -216,7 +220,8 @@
           localStorage.setItem("optiflow_user", JSON.stringify(currentUser));
           renderCabinet();
         } catch (err) {
-          showStatus("Ошибка сети: " + err.message, "error");
+          console.error("Ошибка входа:", err);
+          showStatus("Ошибка: " + err.message, "error");
         }
       });
 
