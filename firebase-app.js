@@ -1,15 +1,6 @@
 const SUPABASE_URL = "https://gzcoewcinendfwikyegx.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_l5MsxHWMLu2Femxpr2UUYA_1eDTQO2p";
 const TABLE_URL = `${SUPABASE_URL}/rest/v1/optiflow_leads`;
-const USERS_URL = `${SUPABASE_URL}/rest/v1/optiflow_users`;
-const API_HEADERS = {
-  "Content-Type": "application/json",
-  "apikey": SUPABASE_PUBLISHABLE_KEY,
-  "Authorization": `Bearer ${SUPABASE_PUBLISHABLE_KEY}`
-};
-
-// === 1. ПУБЛИЧНАЯ ФОРМА ЗАЯВКИ (главная и отраслевые страницы) ===
-let landingPollTimer = null;
 
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("lead-form");
@@ -17,10 +8,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const leadsListEl = document.getElementById("live-leads-list");
 
   if (form) {
-    let isSubmitting = false; // защита от двойной отправки
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (isSubmitting) return;
       const submitBtn = form.querySelector('button[type="submit"]');
       const name = form.querySelector('[name="name"]').value.trim();
       const contact = form.querySelector('[name="contact"]').value.trim();
@@ -30,7 +19,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (!name || !contact) return;
 
-      isSubmitting = true;
       submitBtn.disabled = true;
       submitBtn.textContent = "Отправка в Supabase...";
       if (statusEl) {
@@ -41,7 +29,11 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         const res = await fetch(TABLE_URL, {
           method: "POST",
-          headers: { ...API_HEADERS, "Prefer": "return=representation" },
+          headers: {
+            "Content-Type": "application/json",
+            "apikey": SUPABASE_PUBLISHABLE_KEY,
+            "Prefer": "return=representation"
+          },
           body: JSON.stringify({ name, contact, industry, tariff, source_page })
         });
 
@@ -51,7 +43,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const rowId = Array.isArray(data) && data[0]?.id ? `#${data[0].id}` : "OK";
         form.reset();
         if (statusEl) {
-          statusEl.textContent = `Заявка сохранена в базе данных (${rowId})!`;
+          statusEl.textContent = `Заявка сохранена в базу данных Supabase (${rowId})!`;
           statusEl.classList.add("success");
         }
         loadLeads(leadsListEl);
@@ -62,7 +54,6 @@ document.addEventListener("DOMContentLoaded", () => {
           statusEl.classList.add("error");
         }
       } finally {
-        isSubmitting = false;
         submitBtn.disabled = false;
         submitBtn.textContent = "Получить бесплатный доступ";
       }
@@ -71,13 +62,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (leadsListEl) {
     loadLeads(leadsListEl);
-    // Опрос обновлений только пока вкладка видна; таймер храним и чистим при уходе
-    clearInterval(landingPollTimer);
-    landingPollTimer = setInterval(() => {
-      if (document.hidden) return;
-      loadLeads(leadsListEl);
-    }, 10000);
-    window.addEventListener("pagehide", () => clearInterval(landingPollTimer));
+    setInterval(() => loadLeads(leadsListEl), 10000);
   }
 });
 
@@ -85,20 +70,27 @@ async function loadLeads(leadsListEl) {
   if (!leadsListEl) return;
   try {
     const res = await fetch(`${TABLE_URL}?select=*&order=created_at.desc&limit=5`, {
-      headers: { "apikey": SUPABASE_PUBLISHABLE_KEY }
+      headers: {
+        "apikey": SUPABASE_PUBLISHABLE_KEY
+      }
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
 
     if (!Array.isArray(data) || data.length === 0) {
-      leadsListEl.innerHTML = '<li class="lead-empty">Пока нет заявок. Оставьте первую через форму выше!</li>';
+      leadsListEl.innerHTML = '<li class="lead-empty">Пока нет заявок в Supabase. Оставьте первую через форму выше!</li>';
       return;
     }
 
     leadsListEl.innerHTML = "";
     data.forEach((item) => {
       const dateStr = item.created_at
-        ? new Date(item.created_at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+        ? new Date(item.created_at).toLocaleString("ru-RU", {
+            day: "2-digit",
+            month: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit"
+          })
         : "только что";
 
       const li = document.createElement("li");
@@ -128,7 +120,20 @@ function escapeHtml(str) {
 }
 
 // === 2. СОСТОЯНИЕ АВТОРИЗАЦИИ ЛИЧНОГО КАБИНЕТА ===
+const USERS_URL = `${SUPABASE_URL}/rest/v1/optiflow_users`;
+const API_HEADERS = {
+  "Content-Type": "application/json",
+  "apikey": SUPABASE_PUBLISHABLE_KEY,
+  "Authorization": `Bearer ${SUPABASE_PUBLISHABLE_KEY}`
+};
 
+let currentUser = null;
+let cabAllLeads = [];
+let cabFilteredLeads = [];
+
+try {
+  const saved = localStorage.getItem("optiflow_user");
+  if (saved) currentUser = JSON.parse(saved);
 } catch (e) {
   currentUser = null;
 }
@@ -166,7 +171,7 @@ window.logout = function() {
   currentUser = null;
   cabAllLeads = [];
   cabFilteredLeads = [];
-
+  localStorage.removeItem("optiflow_user");
   document.getElementById("cabinet-section").style.display = "none";
   document.getElementById("auth-section").style.display = "block";
   document.getElementById("login-form")?.reset();
@@ -174,9 +179,8 @@ window.logout = function() {
   showCabStatus("Вы вышли из аккаунта.", "success");
 };
 
-
 // === 3А. ОБРАБОТЧИКИ ФОРМ ВХОДА, РЕГИСТРАЦИИ И ЗАЯВОК В КАБИНЕТЕ ===
-document.addEventListener("DOMContentLoaded", async () => {
+document.addEventListener("DOMContentLoaded", () => {
   const loginForm = document.getElementById("login-form");
   if (!loginForm) return;
 
@@ -189,86 +193,65 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
+  if (currentUser) renderCabinet();
 
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (isAuthBusy) return;
     const email = document.getElementById("login-email").value.trim().toLowerCase();
     const pass = document.getElementById("login-pass").value;
-    if (!email || !pass) { showCabStatus("Заполните email и пароль.", "error"); return; }
-    isAuthBusy = true;
     showCabStatus("Проверка данных...", "success");
     try {
       const res = await fetch(`${USERS_URL}?email=eq.${encodeURIComponent(email)}&select=*`, { headers: API_HEADERS });
       const users = await res.json();
       if (!res.ok) throw new Error(users.message || `HTTP ${res.status}`);
-      const user = Array.isArray(users) ? users[0] : null;
-      // Сравниваем хеши; старая строка password (открытый текст) поддержана для миграции
-      const ok = user && (
-        (user.password_hash && user.password_hash === await hashPassword(pass)) ||
-        (!user.password_hash && user.password === pass)
-      );
-      if (!ok) {
+      if (!Array.isArray(users) || users.length === 0 || users[0].password !== pass) {
         showCabStatus("Неверный email или пароль.", "error");
         return;
       }
-      delete user.password; // не держим открытый пароль даже в памяти
-      currentUser = user;
-      localStorage.setItem("optiflow_user_id", String(user.id));
+      currentUser = users[0];
+      localStorage.setItem("optiflow_user", JSON.stringify(currentUser));
       renderCabinet();
     } catch (err) {
       showCabStatus("Ошибка входа: " + err.message, "error");
-    } finally {
-      isAuthBusy = false;
     }
   });
 
   document.getElementById("reg-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (isAuthBusy) return;
     const name = document.getElementById("reg-name").value.trim();
     const email = document.getElementById("reg-email").value.trim().toLowerCase();
     const password = document.getElementById("reg-pass").value;
-    if (password.length < 6) { showCabStatus("Пароль должен быть не короче 6 символов.", "error"); return; }
-    isAuthBusy = true;
     showCabStatus("Создание аккаунта...", "success");
     try {
       const res = await fetch(USERS_URL, {
         method: "POST",
         headers: { ...API_HEADERS, "Prefer": "return=representation" },
-        body: JSON.stringify({ name, email, password_hash: await hashPassword(password), role: "client" })
+        body: JSON.stringify({ name, email, password, role: "client" })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(typeof data === "object" && data.message ? data.message : "Email уже занят");
+      if (!res.ok) throw new Error(data.message || "Email уже занят");
       currentUser = data[0];
-
+      localStorage.setItem("optiflow_user", JSON.stringify(currentUser));
       showCabStatus("Аккаунт создан!", "success");
       renderCabinet();
     } catch (err) {
       showCabStatus("Ошибка регистрации: " + err.message, "error");
-    } finally {
-      isAuthBusy = false;
     }
   });
 
   document.getElementById("cab-lead-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!currentUser) { showCabStatus("Сначала войдите в аккаунт.", "error"); return; }
-
     const contact = document.getElementById("cab-contact").value.trim();
-    if (!contact) { alert("Укажите телефон или email для связи."); return; }
     const industry = document.getElementById("cab-industry").value;
     const tariff = document.getElementById("cab-tariff").value;
-    btn.disabled = true;
-    btn.textContent = "Отправка...";
     try {
       const res = await fetch(TABLE_URL, {
         method: "POST",
         headers: API_HEADERS,
         body: JSON.stringify({
           name: currentUser.name,
-          contact,
-          owner_email: currentUser.email, // точная привязка заявки к аккаунту
+          contact: `${contact} (${currentUser.email})`,
           industry,
           tariff,
           source_page: "Личный кабинет",
@@ -280,9 +263,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       loadCabinetLeads();
     } catch (err) {
       alert("Ошибка: " + err.message);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Отправить заявку";
     }
   });
 });
@@ -291,7 +271,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 function renderCabinet() {
   document.getElementById("auth-section").style.display = "none";
   document.getElementById("cabinet-section").style.display = "block";
-  document.getElementById("user-greeting").textContent = "Добро пожаловать, " + currentUser.name + "!";
+  document.getElementById("user-greeting").textContent = currentUser.name;
   document.getElementById("user-email-label").textContent = currentUser.email;
 
   const badge = document.getElementById("user-role-badge");
@@ -315,29 +295,17 @@ function renderCabinet() {
 
   loadCabinetLeads();
   if (currentUser.role === "admin") loadCabUsers();
-
-  // Автообновление таблиц в кабинете только при активной вкладке; очистка при уходе
-  clearInterval(cabPollTimer);
-  cabPollTimer = setInterval(() => {
-    if (!document.hidden) loadCabinetLeads();
-  }, 15000);
-  window.addEventListener("pagehide", () => clearInterval(cabPollTimer));
 }
 
 async function loadCabinetLeads() {
   try {
     const res = await fetch(`${TABLE_URL}?select=*&order=created_at.desc`, { headers: API_HEADERS });
     const data = await res.json();
-    if (!res.ok) throw new Error((data && data.message) || `HTTP ${res.status}`);
     cabAllLeads = Array.isArray(data) ? data : [];
     if (currentUser.role === "client") {
-      // Точная фильтрация: сначала по полю owner_email, затем по контакту/имени
-      const myEmail = (currentUser.email || "").toLowerCase();
-      const myName = (currentUser.name || "").toLowerCase();
       cabAllLeads = cabAllLeads.filter(l =>
-        (l.owner_email || "").toLowerCase() === myEmail ||
-        (l.contact || "").toLowerCase().includes(myEmail) ||
-        ((l.name || "").toLowerCase() === myName && !!myName)
+        (l.contact || "").toLowerCase().includes(currentUser.email.toLowerCase()) ||
+        (l.name || "").toLowerCase() === currentUser.name.toLowerCase()
       );
     } else {
       updateCabStats(cabAllLeads);
@@ -354,13 +322,12 @@ function updateCabStats(leads) {
   const countWork = leads.filter(l => l.status === "В работе").length;
   const countPaid = leads.filter(l => l.status === "Оплачена").length;
   const conv = total > 0 ? Math.round((countPaid / total) * 100) : 0;
-  // MRR считаем только по ОПЛАЧЕННЫМ заявкам; триал/пилот не приносит выручки
   let mrr = 0;
-  leads.filter(l => l.status === "Оплачена").forEach(l => {
+  leads.forEach(l => {
     const t = l.tariff || "";
-    if (/2\s?900/.test(t)) mrr += 2900;
-    else if (/5\s?900/.test(t)) mrr += 5900;
-    // «Триал», «пилот» и неизвестные тарифы = 0 ₽
+    if (t.includes("2 900")) mrr += 2900;
+    else if (t.includes("5 900")) mrr += 5900;
+    else mrr += 4400;
   });
   document.getElementById("st-total").textContent = total;
   document.getElementById("st-new").textContent = countNew;
@@ -371,15 +338,11 @@ function updateCabStats(leads) {
 
 // === 3В. ФИЛЬТРЫ ПОИСКА, ЭКСПОРТ В EXCEL И УПРАВЛЕНИЕ РОЛЯМИ ===
 window.applyLeadsFilter = function() {
-  if (!currentUser) return;
   const q = (document.getElementById("filter-search")?.value || "").toLowerCase();
   const st = document.getElementById("filter-status")?.value || "";
   const ind = document.getElementById("filter-industry")?.value || "";
   cabFilteredLeads = cabAllLeads.filter(l => {
-    const matchText = !q ||
-      (l.name || "").toLowerCase().includes(q) ||
-      (l.contact || "").toLowerCase().includes(q) ||
-      (l.source_page || "").toLowerCase().includes(q);
+    const matchText = !q || (l.name || "").toLowerCase().includes(q) || (l.contact || "").toLowerCase().includes(q) || (l.source_page || "").toLowerCase().includes(q);
     const matchSt = !st || (l.status || "Новая") === st;
     const matchInd = !ind || (l.industry || "").includes(ind);
     return matchText && matchSt && matchInd;
@@ -402,24 +365,14 @@ window.applyLeadsFilter = function() {
 };
 
 window.changeStatus = async function(id, status) {
-  try {
-    const res = await fetch(`${TABLE_URL}?id=eq.${id}`, { method: "PATCH", headers: API_HEADERS, body: JSON.stringify({ status }) });
-    if (!res.ok) throw new Error("Не удалось изменить статус");
-    loadCabinetLeads();
-  } catch (err) {
-    alert("Ошибка: " + err.message);
-  }
+  await fetch(`${TABLE_URL}?id=eq.${id}`, { method: "PATCH", headers: API_HEADERS, body: JSON.stringify({ status }) });
+  loadCabinetLeads();
 };
 
 window.deleteLead = async function(id) {
   if (!confirm("Удалить заявку #" + id + "?")) return;
-  try {
-    const res = await fetch(`${TABLE_URL}?id=eq.${id}`, { method: "DELETE", headers: API_HEADERS });
-    if (!res.ok) throw new Error("Не удалось удалить заявку");
-    loadCabinetLeads();
-  } catch (err) {
-    alert("Ошибка: " + err.message);
-  }
+  await fetch(`${TABLE_URL}?id=eq.${id}`, { method: "DELETE", headers: API_HEADERS });
+  loadCabinetLeads();
 };
 
 window.exportLeadsToExcel = function() {
@@ -431,25 +384,14 @@ window.exportLeadsToExcel = function() {
   a.href = URL.createObjectURL(blob);
   a.download = `OptiFlow_Leads_${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
-  URL.revokeObjectURL(a.href);
 };
 
 async function loadCabUsers() {
-  try {
-    const res = await fetch(`${USERS_URL}?select=id,name,email,role,created_at&order=id.asc`, { headers: API_HEADERS });
-    const users = await res.json();
-    if (!res.ok) throw new Error((users && users.message) || `HTTP ${res.status}`);
-    document.getElementById("users-tbody").innerHTML = (Array.isArray(users) ? users : []).map(u => `<tr><td>#${u.id}</td><td><strong>${escapeHtml(u.name)}</strong></td><td>${escapeHtml(u.email)}</td><td><select class="status-sel" onchange="changeUserRole(${u.id}, this.value)"><option value="client" ${u.role==="client"?"selected":""}>Клиент</option><option value="manager" ${u.role==="manager"?"selected":""}>Менеджер</option><option value="admin" ${u.role==="admin"?"selected":""}>Администратор</option></select></td><td>${u.created_at ? new Date(u.created_at).toLocaleDateString("ru-RU") : "—"}</td></tr>`).join("");
-  } catch (err) {
-    document.getElementById("users-tbody").innerHTML = `<tr><td colspan="5">Ошибка загрузки пользователей: ${escapeHtml(err.message)}</td></tr>`;
-  }
+  const res = await fetch(`${USERS_URL}?select=*&order=id.asc`, { headers: API_HEADERS });
+  const users = await res.json();
+  document.getElementById("users-tbody").innerHTML = (Array.isArray(users) ? users : []).map(u => `<tr><td>#${u.id}</td><td><strong>${escapeHtml(u.name)}</strong></td><td>${escapeHtml(u.email)}</td><td><select class="status-sel" onchange="changeUserRole(${u.id}, this.value)"><option value="client" ${u.role==="client"?"selected":""}>Клиент</option><option value="manager" ${u.role==="manager"?"selected":""}>Менеджер</option><option value="admin" ${u.role==="admin"?"selected":""}>Администратор</option></select></td><td>${u.created_at ? new Date(u.created_at).toLocaleDateString("ru-RU") : "—"}</td></tr>`).join("");
 }
 
 window.changeUserRole = async function(id, role) {
-  try {
-    const res = await fetch(`${USERS_URL}?id=eq.${id}`, { method: "PATCH", headers: API_HEADERS, body: JSON.stringify({ role }) });
-    if (!res.ok) throw new Error("Не удалось изменить роль");
-  } catch (err) {
-    alert("Ошибка: " + err.message);
-  }
+  await fetch(`${USERS_URL}?id=eq.${id}`, { method: "PATCH", headers: API_HEADERS, body: JSON.stringify({ role }) });
 };
