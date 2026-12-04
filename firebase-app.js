@@ -118,10 +118,80 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+// === 2. СОСТОЯНИЕ АВТОРИЗАЦИИ ЛИЧНОГО КАБИНЕТА ===
+const USERS_URL = `${SUPABASE_URL}/rest/v1/optiflow_users`;
+const API_HEADERS = {
+  "Content-Type": "application/json",
+  "apikey": SUPABASE_PUBLISHABLE_KEY,
+  "Authorization": `Bearer ${SUPABASE_PUBLISHABLE_KEY}`
+};
+
+let currentUser = null;
+let cabAllLeads = [];
+let cabFilteredLeads = [];
+
+try {
+  const saved = localStorage.getItem("optiflow_user");
+  if (saved) currentUser = JSON.parse(saved);
+} catch (e) {
+  currentUser = null;
+}
+
+function showCabStatus(message, type) {
+  const el = document.getElementById("auth-status");
+  if (!el) return;
+  el.textContent = message;
+  el.className = "form-status" + (type ? " " + type : "");
+}
+
+window.switchTab = function(tab) {
+  const loginForm = document.getElementById("login-form");
+  const regForm = document.getElementById("reg-form");
+  const tabLogin = document.getElementById("tab-login");
+  const tabReg = document.getElementById("tab-reg");
+  if (!loginForm || !regForm) return;
+  loginForm.style.display = tab === "login" ? "flex" : "none";
+  regForm.style.display = tab === "reg" ? "flex" : "none";
+  tabLogin?.classList.toggle("active", tab === "login");
+  tabReg?.classList.toggle("active", tab === "reg");
+  showCabStatus("", "");
+};
+
+window.fillDemo = function(email) {
+  const emailEl = document.getElementById("login-email");
+  const passEl = document.getElementById("login-pass");
+  if (!emailEl || !passEl) return;
+  switchTab("login");
+  emailEl.value = email;
+  passEl.value = "123456";
+};
+
+window.logout = function() {
+  currentUser = null;
+  cabAllLeads = [];
+  cabFilteredLeads = [];
+  localStorage.removeItem("optiflow_user");
+  document.getElementById("cabinet-section").style.display = "none";
+  document.getElementById("auth-section").style.display = "block";
+  document.getElementById("login-form")?.reset();
+  document.getElementById("reg-form")?.reset();
+  showCabStatus("Вы вышли из аккаунта.", "success");
+};
+
 // === 3А. ОБРАБОТЧИКИ ФОРМ ВХОДА, РЕГИСТРАЦИИ И ЗАЯВОК В КАБИНЕТЕ ===
 document.addEventListener("DOMContentLoaded", () => {
   const loginForm = document.getElementById("login-form");
   if (!loginForm) return;
+
+  // Привязка полей поиска/фильтров к функции фильтрации
+  ["filter-search", "filter-status", "filter-industry"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && !el.dataset.bound) {
+      el.dataset.bound = "1";
+      el.addEventListener(el.tagName === "INPUT" ? "input" : "change", () => window.applyLeadsFilter());
+    }
+  });
 
   if (currentUser) renderCabinet();
 
@@ -162,6 +232,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!res.ok) throw new Error(data.message || "Email уже занят");
       currentUser = data[0];
       localStorage.setItem("optiflow_user", JSON.stringify(currentUser));
+      showCabStatus("Аккаунт создан!", "success");
       renderCabinet();
     } catch (err) {
       showCabStatus("Ошибка регистрации: " + err.message, "error");
@@ -170,6 +241,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("cab-lead-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!currentUser) { showCabStatus("Сначала войдите в аккаунт.", "error"); return; }
     const contact = document.getElementById("cab-contact").value.trim();
     const industry = document.getElementById("cab-industry").value;
     const tariff = document.getElementById("cab-tariff").value;
@@ -194,6 +266,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 });
+
 // === 3Б. ОТРИСОВКА КАБИНЕТА, ЗАГРУЗКА ЗАЯВОК И KPI ===
 function renderCabinet() {
   document.getElementById("auth-section").style.display = "none";
@@ -262,6 +335,7 @@ function updateCabStats(leads) {
   document.getElementById("st-paid").textContent = `${countPaid} (${conv}%)`;
   document.getElementById("st-mrr").textContent = mrr.toLocaleString("ru-RU") + " ₽";
 }
+
 // === 3В. ФИЛЬТРЫ ПОИСКА, ЭКСПОРТ В EXCEL И УПРАВЛЕНИЕ РОЛЯМИ ===
 window.applyLeadsFilter = function() {
   const q = (document.getElementById("filter-search")?.value || "").toLowerCase();
