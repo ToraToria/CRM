@@ -128,15 +128,7 @@ function escapeHtml(str) {
 }
 
 // === 2. СОСТОЯНИЕ АВТОРИЗАЦИИ ЛИЧНОГО КАБИНЕТА ===
-let currentUser = null;   // полный объект пользователя (с паролем — только в памяти!)
-let cabAllLeads = [];
-let cabFilteredLeads = [];
-let cabPollTimer = null;
 
-try {
-  // В localStorage храним ТОЛЬКО безопасное поле user_id (без email, имени и пароля)
-  const savedId = parseInt(localStorage.getItem("optiflow_user_id"), 10);
-  if (savedId) currentUser = { id: savedId }; // временная заглушка до подтверждения на сервере
 } catch (e) {
   currentUser = null;
 }
@@ -174,8 +166,7 @@ window.logout = function() {
   currentUser = null;
   cabAllLeads = [];
   cabFilteredLeads = [];
-  clearInterval(cabPollTimer);
-  localStorage.removeItem("optiflow_user_id");
+
   document.getElementById("cabinet-section").style.display = "none";
   document.getElementById("auth-section").style.display = "block";
   document.getElementById("login-form")?.reset();
@@ -183,13 +174,6 @@ window.logout = function() {
   showCabStatus("Вы вышли из аккаунта.", "success");
 };
 
-// Простое необратимое хеширование пароля (SHA-256).
-// ВАЖНО: это компромисс для статического сайта без бэкенда. Полноценное
-// хранение паролей требует bcrypt/argon2 на сервере или Supabase Auth.
-async function hashPassword(pass) {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pass));
-  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
-}
 
 // === 3А. ОБРАБОТЧИКИ ФОРМ ВХОДА, РЕГИСТРАЦИИ И ЗАЯВОК В КАБИНЕТЕ ===
 document.addEventListener("DOMContentLoaded", async () => {
@@ -205,24 +189,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // Восстановление сессии: по сохранённому id подтягиваем данные с сервера
-  if (currentUser?.id) {
-    try {
-      const res = await fetch(`${USERS_URL}?id=eq.${currentUser.id}&select=id,name,email,role,password_hash`, { headers: API_HEADERS });
-      const users = await res.json();
-      if (res.ok && Array.isArray(users) && users.length > 0) {
-        currentUser = users[0];
-        renderCabinet();
-      } else {
-        localStorage.removeItem("optiflow_user_id");
-        currentUser = null;
-      }
-    } catch (e) {
-      currentUser = null;
-    }
-  }
-
-  let isAuthBusy = false; // защита от двойной отправки форм входа/регистрации
 
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -275,8 +241,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       const data = await res.json();
       if (!res.ok) throw new Error(typeof data === "object" && data.message ? data.message : "Email уже занят");
       currentUser = data[0];
-      delete currentUser.password;
-      localStorage.setItem("optiflow_user_id", String(currentUser.id));
+
       showCabStatus("Аккаунт создан!", "success");
       renderCabinet();
     } catch (err) {
@@ -289,8 +254,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("cab-lead-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!currentUser) { showCabStatus("Сначала войдите в аккаунт.", "error"); return; }
-    const btn = e.target.querySelector('button[type="submit"]');
-    if (btn.disabled) return;
+
     const contact = document.getElementById("cab-contact").value.trim();
     if (!contact) { alert("Укажите телефон или email для связи."); return; }
     const industry = document.getElementById("cab-industry").value;
